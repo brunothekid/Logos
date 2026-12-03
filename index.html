@@ -22,12 +22,19 @@
     font-family: Arial, sans-serif;
   }
 
-  .face {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 45px;
-  }
+.face-container {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.face {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 45px;
+}
 
   .eye-position {
     width: 85px;
@@ -162,12 +169,14 @@
 
 <body>
 
-<div class="face" id="face">
-  <div class="eye-position" id="leftPosition">
-    <div class="eye" id="leftEye"></div>
-  </div>
-  <div class="eye-position" id="rightPosition">
-    <div class="eye" id="rightEye"></div>
+<div class="face-container">
+  <div class="face" id="face">
+    <div class="eye-position" id="leftPosition">
+      <div class="eye" id="leftEye"></div>
+    </div>
+    <div class="eye-position" id="rightPosition">
+      <div class="eye" id="rightEye"></div>
+    </div>
   </div>
 </div>
 
