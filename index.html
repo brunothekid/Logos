@@ -151,6 +151,35 @@
   .status { position: fixed; top: 12px; left: 50%;
     transform: translateX(-50%); color: #7397a8;
     font: 12px Arial,sans-serif; pointer-events: none; }
+  /* Revision 6.3: a single, scrollable drawer, away from the eyes. */
+  .panel-toggle { position:fixed; right: max(12px,env(safe-area-inset-right));
+    bottom:max(10px,env(safe-area-inset-bottom)); z-index:12; }
+  .dev-panel { position:fixed; z-index:11; left:50%; bottom:0;
+    transform:translateX(-50%); width:min(100%,720px);
+    max-height:min(76dvh,420px); overflow-y:auto; overscroll-behavior:contain;
+    padding:15px 15px calc(55px + env(safe-area-inset-bottom));
+    border:1px solid #34576a; border-radius:16px 16px 0 0;
+    background:rgba(7,17,24,.97); color:#c9f5ff;
+    box-shadow:0 -8px 28px rgba(0,0,0,.55); }
+  .dev-panel[hidden] { display:none; }
+  .dev-panel h2 { font-size:16px; margin:4px 0 10px; }
+  .dev-panel h3 { font-size:13px; margin:12px 0 6px; color:#92c4d6; }
+  .dev-panel input,.dev-panel select { background:#101e26; color:#c9f5ff;
+    border:1px solid #34576a; border-radius:8px; padding:9px; min-width:0;
+    font-size:14px; width:100%; }
+  .panel-row { display:flex; flex-wrap:wrap; gap:7px; margin:7px 0; }
+  .panel-row button { flex:0 0 auto; }
+  .panel-row label { flex:1 1 140px; font-size:12px; }
+  .panel-row input[type=range] { padding:0; margin-top:7px; }
+  .voice-status { color:#9cb8c8; font-size:12px; min-height:16px; }
+  .face.is-speaking .eye { filter:brightness(1.08); }
+  .face.is-speaking:not(.bounce) { animation:speakingMotion 650ms ease-in-out infinite; }
+  @keyframes speakingMotion { 0%,100% {transform:translateY(0)}
+    50% {transform:translateY(-2px)} }
+  @media (max-height:440px) { .dev-panel {max-height:82dvh;} }
+  button { padding:6px 9px; font-size:12px; }
+    .voice-panel input { padding:6px; }
+  }
   /* Temporary test controls */
   .controls {
     position: fixed;
@@ -192,18 +221,44 @@
 </div>
 
 <div class="status" id="status" aria-live="polite"></div>
-<div class="controls">
-  <button onclick="sleepLogos()">Sleep</button>
-  <button onclick="wakeLogos()">Wake</button>
-  <button onclick="runExpression('neutral')">Neutral</button>
-  <button onclick="runExpression('happy')">Happy</button>
-  <button onclick="runExpression('surprised')">Surprised</button>
-  <button onclick="runExpression('sleepy')">Sleepy</button>
-  <button onclick="runExpression('annoyed')">Annoyed</button>
-  <button onclick="runExpression('embarrassed')">Embarrassed</button>
-  <button onclick="runExpression('eyeRoll')">Eye Roll</button>
-  <button onclick="runExpression('sideGlance')">Side Glance</button>
-</div>
+<button class="panel-toggle" id="panelToggle" type="button"
+  aria-expanded="false" aria-controls="devPanel" onclick="togglePanel()">Controls &#9650;</button>
+<section class="dev-panel" id="devPanel" hidden aria-label="Logos development controls">
+  <h2>Logos Controls</h2>
+  <h3>Voice Personality Lab</h3>
+  <input id="voiceText" aria-label="Text for Logos to say"
+    value="Hello! I'm Logos. It's good to see you." maxlength="280">
+  <div class="panel-row">
+    <label>Voice<select id="voiceSelect" aria-label="Choose a voice"></select></label>
+  </div>
+  <div class="panel-row">
+    <label>Pitch <output id="pitchValue">1.50</output>
+      <input id="voicePitch" type="range" min="0.7" max="1.6" step="0.05" value="1.50"></label>
+    <label>Speed <output id="rateValue">1.05</output>
+      <input id="voiceRate" type="range" min="0.7" max="1.3" step="0.05" value="1.05"></label>
+  </div>
+  <div class="panel-row">
+    <button type="button" onclick="speakTypedText()">Speak</button>
+    <button type="button" onclick="speakDemo('greeting')">Greeting</button>
+    <button type="button" onclick="speakDemo('joke')">Playful</button>
+    <button type="button" onclick="stopSpeaking()">Stop Voice</button>
+    <button type="button" onclick="resetVoicePreferences()">Reset Voice</button>
+  </div>
+  <div class="voice-status" id="voiceStatus" role="status" aria-live="polite">Tap Speak to test the voice.</div>
+  <h3>Expressions and Sleep</h3>
+  <div class="panel-row">
+    <button onclick="sleepLogos()">Sleep</button>
+    <button onclick="wakeLogos()">Wake</button>
+    <button onclick="runExpression('neutral')">Neutral</button>
+    <button onclick="runExpression('happy')">Happy</button>
+    <button onclick="runExpression('surprised')">Surprised</button>
+    <button onclick="runExpression('sleepy')">Sleepy</button>
+    <button onclick="runExpression('annoyed')">Annoyed</button>
+    <button onclick="runExpression('embarrassed')">Embarrassed</button>
+    <button onclick="runExpression('eyeRoll')">Eye Roll</button>
+    <button onclick="runExpression('sideGlance')">Side Glance</button>
+  </div>
+</section>
 
 <script>
 const face = document.getElementById("face");
@@ -214,6 +269,147 @@ const rightEye = document.getElementById("rightEye");
 const leftPosition = document.getElementById("leftPosition");
 const rightPosition = document.getElementById("rightPosition");
 const eyes = [leftEye, rightEye];
+const voiceStatus = document.getElementById("voiceStatus");
+const voiceText = document.getElementById("voiceText");
+const panel = document.getElementById("devPanel");
+const panelToggle = document.getElementById("panelToggle");
+const voiceSelect = document.getElementById("voiceSelect");
+const voicePitch = document.getElementById("voicePitch");
+const voiceRate = document.getElementById("voiceRate");
+function togglePanel() {
+  panel.hidden = !panel.hidden;
+  panelToggle.setAttribute("aria-expanded", String(!panel.hidden));
+  panelToggle.textContent = panel.hidden ? "Controls ▲" : "Close ✕";
+}
+// Revision 6.3: Logos has a fixed identity; Voice Lab changes are temporary.
+// No localStorage: refresh/relaunch always restores this canonical profile.
+const DEFAULT_VOICE = Object.freeze({ name: "Zarvox", lang: "en-US", pitch: 1.50, rate: 1.05 });
+let voicePreferences = { ...DEFAULT_VOICE };
+let voiceListInitialized = false;
+
+function applyVoiceSliders() {
+  voicePitch.value = String(voicePreferences.pitch);
+  voiceRate.value = String(voicePreferences.rate);
+  document.getElementById("pitchValue").textContent = Number(voicePitch.value).toFixed(2);
+  document.getElementById("rateValue").textContent = Number(voiceRate.value).toFixed(2);
+}
+
+function populateVoices() {
+  if (!("speechSynthesis" in window)) return;
+  const voices = speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().startsWith("en"));
+  voiceSelect.replaceChildren();
+  voiceSelect.add(new Option("Automatic (device default)", ""));
+  voices.forEach(v => voiceSelect.add(new Option(v.name + " (" + v.lang + ")", v.voiceURI)));
+  const match = voices.find(v => v.name === voicePreferences.name && v.lang === voicePreferences.lang)
+    || voices.find(v => v.name === voicePreferences.name);
+  if (match) {
+    voiceSelect.value = match.voiceURI;
+    voiceStatus.textContent = "Voice ready: " + match.name;
+  } else {
+    voiceSelect.value = "";
+    if (voices.length) voiceStatus.textContent = "Preferred voice unavailable here; using device fallback.";
+  }
+  voiceListInitialized = true;
+}
+
+function resetVoicePreferences() {
+  voicePreferences = { ...DEFAULT_VOICE };
+  applyVoiceSliders();
+  populateVoices();
+  voiceStatus.textContent = "Logos voice restored to his reference profile.";
+}
+
+// Force canonical settings on every load, even if a browser restores form controls.
+applyVoiceSliders();
+voiceSelect.addEventListener("change", () => {
+  if (!voiceSelect.value) {
+    voicePreferences.name = "";
+    voicePreferences.lang = "";
+  } else {
+    const voice = speechSynthesis.getVoices().find(v => v.voiceURI === voiceSelect.value);
+    if (voice) { voicePreferences.name = voice.name; voicePreferences.lang = voice.lang; }
+  }
+});
+voicePitch.addEventListener("input", () => {
+  voicePreferences.pitch = Number(voicePitch.value);
+  applyVoiceSliders();
+});
+voiceRate.addEventListener("input", () => {
+  voicePreferences.rate = Number(voiceRate.value);
+  applyVoiceSliders();
+});
+if ("speechSynthesis" in window) {
+  populateVoices();
+  speechSynthesis.addEventListener?.("voiceschanged", populateVoices);
+}
+window.addEventListener("pageshow", (event) => {
+  // Restore canonical profile on a browser back/forward-cache restoration.
+  if (event.persisted) resetVoicePreferences();
+});
+
+let speechToken = 0;
+let speechTimeout = null;
+
+function stopSpeaking() {
+  speechToken++;
+  if (speechTimeout) clearTimeout(speechTimeout);
+  speechTimeout = null;
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  face.classList.remove("is-speaking");
+  voiceStatus.textContent = "Voice stopped.";
+}
+
+function speakTypedText() { speakLogos(voiceText.value); }
+function speakDemo(kind) {
+  speakLogos(kind === "joke"
+    ? "Oh, another brilliant idea? Should I look impressed?"
+    : "Hello there! Logos reporting for duty.");
+}
+
+function speakLogos(message) {
+  const text = String(message || "").trim();
+  if (!text) { voiceStatus.textContent = "Type something first."; return; }
+  if (!("speechSynthesis" in window)) {
+    voiceStatus.textContent = "Speech synthesis is unavailable in this browser.";
+    return;
+  }
+  if (state.behavior === "sleep" || state.behavior === "waking") {
+    voiceStatus.textContent = "Wake Logos and wait for his eyes to settle first.";
+    return;
+  }
+  stopSpeaking();
+  const token = speechToken;
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = "en-US";
+  utterance.rate = Number(voiceRate.value);
+  utterance.pitch = Number(voicePitch.value);
+  const voices = window.speechSynthesis.getVoices();
+  const englishVoice = voices.find(v => v.lang === "en-US") ||
+    voices.find(v => v.lang.startsWith("en"));
+  const selectedVoice = voices.find(v => v.voiceURI === voiceSelect.value);
+  if (selectedVoice) utterance.voice = selectedVoice;
+  else if (englishVoice) utterance.voice = englishVoice;
+  const finish = (message) => {
+    if (token !== speechToken) return;
+    face.classList.remove("is-speaking");
+    voiceStatus.textContent = message;
+    if (speechTimeout) clearTimeout(speechTimeout);
+    speechTimeout = null;
+  };
+  utterance.onstart = () => {
+    if (token !== speechToken) return;
+    face.classList.add("is-speaking");
+    voiceStatus.textContent = "Logos is speaking...";
+  };
+  utterance.onend = () => finish("Ready to speak again.");
+  utterance.onerror = (event) => finish("Voice error: " + event.error);
+  voiceStatus.textContent = "Starting voice...";
+  window.speechSynthesis.speak(utterance);
+  // Some iOS versions fail to send end/error events. Avoid a stuck animation.
+  speechTimeout = setTimeout(() => finish("Voice test finished or timed out."),
+    Math.max(12000, Math.min(60000, text.length * 170)));
+}
+
 
 const state = {
   behavior: "idle",
@@ -501,6 +697,7 @@ function chooseWakeStyle(hour = new Date().getHours()) {
 function activeAction(id) { return id === state.actionId; }
 
 async function sleepLogos() {
+  stopSpeaking();
   const id = ++state.actionId;
   state.behavior = "sleep";
   state.wakeStyle = null;
@@ -528,6 +725,7 @@ async function sleepLogos() {
 }
 
 async function wakeLogos() {
+  stopSpeaking();
   const id = ++state.actionId;
   state.behavior = "waking";
   state.wakeStyle = chooseWakeStyle();
