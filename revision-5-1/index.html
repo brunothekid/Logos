@@ -1,0 +1,614 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport"
+      content="width=device-width, initial-scale=1.0">
+<title>Logos V0.1 - Revision 5.1</title>
+
+<style>
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100dvh;
+    background: #000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    font-family: Arial, sans-serif;
+  }
+
+.face-container {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.face {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 45px;
+}
+
+  .eye-position {
+    width: 85px;
+    height: 110px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 450ms ease-in-out;
+    will-change: transform;
+  }
+
+  .eye {
+    width: 85px;
+    height: 90px;
+    background: #62dfff;
+    border-radius: 26px;
+    transform-origin: center;
+    transition:
+      width 300ms ease,
+      height 300ms ease,
+      border-radius 300ms ease,
+      clip-path 300ms ease;
+  }
+
+  /* Emotion shapes */
+  .eye.curious {
+    height: 104px;
+    border-radius: 30px;
+  }
+
+  .eye.happy {
+    height: 45px;
+    border-radius: 50% 50% 25% 25%;
+    clip-path: polygon(
+      0 100%, 0 65%, 15% 35%,
+      35% 15%, 65% 15%,
+      85% 35%, 100% 65%,
+      100% 100%, 75% 75%,
+      50% 65%, 25% 75%
+    );
+  }
+
+  .eye.surprised {
+    width: 70px;
+    height: 110px;
+    border-radius: 45%;
+  }
+
+  .eye.sleepy {
+    height: 16px;
+    border-radius: 12px;
+  }
+
+  .eye.annoyed-left {
+    height: 65px;
+    clip-path: polygon(
+      0 0, 100% 25%,
+      100% 100%, 0 100%
+    );
+  }
+
+  .eye.annoyed-right {
+    height: 65px;
+    clip-path: polygon(
+      0 25%, 100% 0,
+      100% 100%, 0 100%
+    );
+  }
+
+  .eye.embarrassed {
+    height: 65px;
+    width: 78px;
+    border-radius: 26px;
+  }
+
+  .eye.side-glance {
+    height: 13px;
+    border-radius: 10px;
+  }
+
+  /* Blinking */
+  .eye.blink {
+    animation: blink 180ms ease-in-out;
+  }
+
+  .eye.slow-blink {
+    animation: blink 480ms ease-in-out;
+  }
+
+  @keyframes blink {
+    0%, 100% { transform: scaleY(1); }
+    50% { transform: scaleY(0.06); }
+  }
+
+  /* Gentle bounce */
+  .face.bounce {
+    animation: gentleBounce 420ms ease-out;
+  }
+
+  @keyframes gentleBounce {
+    0%, 100% { transform: translateY(0); }
+    35% { transform: translateY(-7px); }
+    65% { transform: translateY(2px); }
+  }
+
+  /* Tap target is the face only; leave ordinary page gestures intact. */
+  .face-container { cursor: pointer; }
+  /* Wake/sleep states; preserve original expression geometry. */
+  .face-container.is-asleep .eye { opacity: 0; }
+  .eye { transition: width 300ms ease, height 300ms ease,
+    border-radius 300ms ease, clip-path 300ms ease,
+    opacity 350ms ease; }
+  .face-container.is-waking .eye { transition-duration: 450ms; }
+  .status { position: fixed; top: 12px; left: 50%;
+    transform: translateX(-50%); color: #7397a8;
+    font: 12px Arial,sans-serif; pointer-events: none; }
+  /* Temporary test controls */
+  .controls {
+    position: fixed;
+    bottom: 22px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 7px;
+    width: 95%;
+  }
+
+  button {
+    background: #15232b;
+    color: #b4efff;
+    border: 1px solid #34576a;
+    border-radius: 8px;
+    padding: 10px 13px;
+    cursor: pointer;
+    font-size: 14px;
+  }
+
+  button:hover { background: #244252; }
+</style>
+</head>
+
+<body>
+
+<div class="face-container is-asleep" id="faceContainer">
+  <div class="face" id="face">
+    <div class="eye-position" id="leftPosition">
+      <div class="eye" id="leftEye"></div>
+    </div>
+    <div class="eye-position" id="rightPosition">
+      <div class="eye" id="rightEye"></div>
+    </div>
+  </div>
+</div>
+
+<div class="status" id="status" aria-live="polite"></div>
+<div class="controls">
+  <button onclick="sleepLogos()">Sleep</button>
+  <button onclick="wakeLogos()">Wake</button>
+  <button onclick="runExpression('neutral')">Neutral</button>
+  <button onclick="runExpression('happy')">Happy</button>
+  <button onclick="runExpression('surprised')">Surprised</button>
+  <button onclick="runExpression('sleepy')">Sleepy</button>
+  <button onclick="runExpression('annoyed')">Annoyed</button>
+  <button onclick="runExpression('embarrassed')">Embarrassed</button>
+  <button onclick="runExpression('eyeRoll')">Eye Roll</button>
+  <button onclick="runExpression('sideGlance')">Side Glance</button>
+</div>
+
+<script>
+const face = document.getElementById("face");
+const faceContainer = document.getElementById("faceContainer");
+const statusLabel = document.getElementById("status");
+const leftEye = document.getElementById("leftEye");
+const rightEye = document.getElementById("rightEye");
+const leftPosition = document.getElementById("leftPosition");
+const rightPosition = document.getElementById("rightPosition");
+const eyes = [leftEye, rightEye];
+
+const state = {
+  behavior: "idle",
+  blinking: false,
+  actionId: 0,
+  wakeStyle: null,
+  moodUntil: 0
+};
+
+function random(min, max) {
+  return min + Math.random() * (max - min);
+}
+
+function wait(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function setEyePosition(x, y, independent = true) {
+  const variation = independent ? 2 : 0;
+
+  leftPosition.style.transform =
+    `translate(${x + random(-variation, variation)}px,
+               ${y + random(-variation, variation)}px)`;
+
+  rightPosition.style.transform =
+    `translate(${x + random(-variation, variation)}px,
+               ${y + random(-variation, variation)}px)`;
+}
+
+function clearShapes() {
+  eyes.forEach(eye => {
+    eye.classList.remove(
+      "curious", "happy", "surprised",
+      "sleepy", "annoyed-left", "annoyed-right",
+      "embarrassed", "side-glance"
+    );
+  });
+}
+
+function triggerBounce() {
+  if (state.behavior !== "idle") return;
+  face.classList.remove("bounce");
+  void face.offsetWidth;
+  face.classList.add("bounce");
+}
+
+// --------------------------------
+// BLINKING
+// --------------------------------
+
+async function performBlink(duration = 180, forced = false) {
+  if (state.blinking) return;
+  if (!forced && state.behavior !== "idle") return;
+
+  state.blinking = true;
+  const className = duration > 300 ? "slow-blink" : "blink";
+
+  eyes.forEach(eye => eye.classList.add(className));
+  await wait(duration + 30);
+  eyes.forEach(eye => eye.classList.remove(className));
+
+  state.blinking = false;
+}
+
+async function blinkController() {
+  while (true) {
+    const sleepyMood = state.wakeStyle === "sleepy" && Date.now() < state.moodUntil;
+    await wait(sleepyMood ? random(4000, 8500) : random(2000, 7000));
+    if (state.behavior !== "idle") continue;
+
+    const chance = Math.random();
+
+    if (chance < 0.08) {
+      await performBlink();
+      await wait(170);
+      await performBlink();
+    } else if (chance < (sleepyMood ? 0.48 : 0.18)) {
+      await performBlink(480);
+    } else {
+      await performBlink();
+    }
+  }
+}
+
+// --------------------------------
+// ORDINARY MOVEMENT
+// --------------------------------
+
+async function movementController() {
+  while (true) {
+    const mellow = state.wakeStyle === "sleepy" && Date.now() < state.moodUntil;
+    const energetic = state.wakeStyle === "energetic" && Date.now() < state.moodUntil;
+    await wait(mellow ? random(3500, 6500) : energetic ? random(1400, 3000) : random(1800, 4800));
+    if (state.behavior !== "idle") continue;
+
+    if (Math.random() < 0.28) {
+      setEyePosition(0, 0, false);
+      continue;
+    }
+
+    const range = mellow ? 0.6 : 1;
+    setEyePosition(random(-18, 18) * range, random(-10, 10) * range);
+
+    if (Math.random() < 0.22) triggerBounce();
+  }
+}
+
+// --------------------------------
+// EXPRESSION CONTROLLER
+// --------------------------------
+
+async function runExpression(expression) {
+  if (state.behavior === "sleep" || state.behavior === "waking") return;
+  const id = ++state.actionId;
+  state.behavior = "expression";
+
+  // Stop any bounce before an expression.
+  face.classList.remove("bounce");
+
+  // Wait for any active blink to finish.
+  while (state.blinking) {
+    await wait(30);
+    if (id !== state.actionId) return;
+  }
+
+  clearShapes();
+  setEyePosition(0, 0, false);
+
+  if (expression === "neutral") {
+    state.behavior = "idle";
+    return;
+  }
+
+  if (expression === "happy") {
+    eyes.forEach(eye => eye.classList.add("happy"));
+    await wait(350);
+    if (id !== state.actionId) return;
+    // A happy bounce after the shape settles.
+    face.classList.add("bounce");
+    await wait(1800);
+  }
+
+  else if (expression === "surprised") {
+    eyes.forEach(eye => eye.classList.add("surprised"));
+    await wait(1900);
+  }
+
+  else if (expression === "sleepy") {
+    eyes.forEach(eye => eye.classList.add("sleepy"));
+    await wait(2400);
+  }
+
+  else if (expression === "annoyed") {
+    leftEye.classList.add("annoyed-left");
+    rightEye.classList.add("annoyed-right");
+    await wait(2200);
+  }
+
+  else if (expression === "embarrassed") {
+    eyes.forEach(eye => eye.classList.add("surprised"));
+    await wait(280);
+    if (id !== state.actionId) return;
+
+    eyes.forEach(eye => eye.classList.remove("surprised"));
+    eyes.forEach(eye => eye.classList.add("embarrassed"));
+
+    setEyePosition(-12, 10, false);
+    await wait(650);
+    if (id !== state.actionId) return;
+
+    await performBlink(180, true);
+    await wait(650);
+  }
+
+  else if (expression === "eyeRoll") {
+    // Lift, sweep left to right, settle, recenter.
+    setEyePosition(0, -4, false);
+    await wait(180);
+    if (id !== state.actionId) return;
+
+    setEyePosition(-17, -12, false);
+    await wait(270);
+    if (id !== state.actionId) return;
+
+    setEyePosition(17, -12, false);
+    await wait(420);
+    if (id !== state.actionId) return;
+
+    setEyePosition(17, 2, false);
+    await wait(250);
+    if (id !== state.actionId) return;
+
+    setEyePosition(0, 0, false);
+    await wait(400);
+  }
+
+  else if (expression === "sideGlance") {
+    eyes.forEach(eye => eye.classList.add("side-glance"));
+    await wait(300);
+    if (id !== state.actionId) return;
+
+    const direction = Math.random() < 0.5 ? -1 : 1;
+    setEyePosition(direction * 20, 0, false);
+    await wait(850);
+    if (id !== state.actionId) return;
+
+    // Sometimes check the other side.
+    if (Math.random() < 0.5) {
+      setEyePosition(-direction * 20, 0, false);
+      await wait(650);
+    }
+  }
+
+  if (id !== state.actionId) return;
+
+  clearShapes();
+  setEyePosition(0, 0, false);
+  await wait(450);
+
+  if (id !== state.actionId) return;
+  state.behavior = "idle";
+}
+
+// --------------------------------
+// CURIOSITY
+// --------------------------------
+
+async function performCuriosity() {
+  if (state.behavior !== "idle" || state.blinking) return;
+
+  const id = ++state.actionId;
+  state.behavior = "curious";
+
+  setEyePosition(random(-14, 14), -5, false);
+
+  const curiousEye =
+    Math.random() < 0.5 ? leftEye : rightEye;
+
+  curiousEye.classList.add("curious");
+  await wait(random(1400, 2400));
+
+  if (id !== state.actionId) return;
+
+  curiousEye.classList.remove("curious");
+  setEyePosition(0, 0, false);
+  await wait(500);
+
+  if (id !== state.actionId) return;
+  state.behavior = "idle";
+}
+
+async function curiosityController() {
+  while (true) {
+    await wait(random(15000, 30000));
+    await performCuriosity();
+  }
+}
+
+// --------------------------------
+// START LOGOS
+// --------------------------------
+
+// --------------------------------
+// REVISION 5: TIME-WEIGHTED WAKE / SLEEP
+// --------------------------------
+function chooseWakeStyle(hour = new Date().getHours()) {
+  let weights;
+  if (hour >= 23 || hour < 5) {
+    weights = { sleepy: 75, calm: 15, curious: 8, energetic: 2 };
+  } else if (hour < 9) {
+    weights = { sleepy: 50, calm: 30, curious: 15, energetic: 5 };
+  } else if (hour < 17) {
+    weights = { sleepy: 5, calm: 20, curious: 35, energetic: 40 };
+  } else {
+    weights = { sleepy: 15, calm: 35, curious: 35, energetic: 15 };
+  }
+  let roll = Math.random() * 100;
+  for (const [name, weight] of Object.entries(weights)) {
+    roll -= weight;
+    if (roll < 0) return name;
+  }
+  return "calm";
+}
+
+function activeAction(id) { return id === state.actionId; }
+
+async function sleepLogos() {
+  const id = ++state.actionId;
+  state.behavior = "sleep";
+  state.wakeStyle = null;
+  state.moodUntil = 0;
+  statusLabel.textContent = "Sleeping";
+  face.classList.remove("bounce");
+  clearShapes();
+  setEyePosition(0, 0, false);
+  // Wait for any current blink, then perform a deliberate goodbye blink.
+  while (state.blinking) {
+    await wait(25);
+    if (!activeAction(id)) return;
+  }
+  await performBlink(220, true);
+  if (!activeAction(id)) return;
+  await wait(120);
+  if (!activeAction(id)) return;
+  eyes.forEach(eye => eye.classList.add("sleepy"));
+  await wait(500);
+  if (!activeAction(id)) return;
+  faceContainer.classList.add("is-asleep");
+  await wait(350);
+  if (!activeAction(id)) return;
+  clearShapes();
+}
+
+async function wakeLogos() {
+  const id = ++state.actionId;
+  state.behavior = "waking";
+  state.wakeStyle = chooseWakeStyle();
+  state.moodUntil = Date.now() + 25000;
+  statusLabel.textContent = "Waking: " + state.wakeStyle;
+  face.classList.remove("bounce");
+  faceContainer.classList.add("is-waking");
+  faceContainer.classList.remove("is-asleep");
+  clearShapes();
+  setEyePosition(0, 0, false);
+  // Open from a slit; each style has a distinct sequence.
+  eyes.forEach(eye => eye.classList.add("sleepy"));
+  await wait(250);
+  if (!activeAction(id)) return;
+  const style = state.wakeStyle;
+  if (style === "sleepy") {
+    await wait(500);
+    if (!activeAction(id)) return;
+    clearShapes();
+    await wait(650);
+    if (!activeAction(id)) return;
+    eyes.forEach(eye => eye.classList.add("sleepy"));
+    await wait(550);
+    if (!activeAction(id)) return;
+    clearShapes();
+    await wait(400);
+  } else if (style === "energetic") {
+    clearShapes();
+    eyes.forEach(eye => eye.classList.add("surprised"));
+    await wait(320);
+    if (!activeAction(id)) return;
+    clearShapes();
+    // Use the original bounce after releasing the waking lock.
+    await wait(160);
+  } else if (style === "curious") {
+    leftEye.classList.remove("sleepy");
+    leftEye.classList.add("curious");
+    await wait(420);
+    if (!activeAction(id)) return;
+    rightEye.classList.remove("sleepy");
+    setEyePosition(-12, -5, false);
+    await wait(480);
+    if (!activeAction(id)) return;
+    clearShapes();
+    setEyePosition(0, 0, false);
+    await wait(350);
+  } else {
+    clearShapes();
+    await wait(250);
+    if (!activeAction(id)) return;
+    await performBlink(180, true);
+  }
+  if (!activeAction(id)) return;
+  clearShapes();
+  setEyePosition(0, 0, false);
+  faceContainer.classList.remove("is-waking");
+  state.behavior = "idle";
+  if (style === "energetic") triggerBounce();
+  // The post-wake mood affects idle timing for the remaining 25s.
+  setTimeout(() => {
+    if (activeAction(id) && state.behavior !== "sleep") {
+      statusLabel.textContent = "";
+    }
+  }, 25000);
+}
+
+// One tap on the face: wake from sleep, or look curious when idle.
+// Ignore taps during wake-up and other deliberate expressions.
+faceContainer.addEventListener("click", () => {
+  if (state.behavior === "sleep") {
+    wakeLogos();
+  } else if (state.behavior === "idle") {
+    performCuriosity();
+  }
+});
+
+setEyePosition(0, 0, false);
+blinkController();
+movementController();
+curiosityController();
+wakeLogos();
+</script>
+</body>
+</html>
