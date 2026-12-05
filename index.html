@@ -204,6 +204,19 @@
   }
 
   button:hover { background: #244252; }
+
+  /* Revision 7.1: isolated eye shapes and supplemental effects. */
+  .eye.star-eye { clip-path:polygon(50% 0%,61% 35%,98% 35%,68% 57%,79% 94%,50% 72%,21% 94%,32% 57%,2% 35%,39% 35%); border-radius:0; }
+  .eye.star-spin { animation:starSpin 900ms ease-in-out 1; }
+  @keyframes starSpin { from {transform:rotate(0deg)} to {transform:rotate(360deg)} }
+  .eye.tiny-eye {width:22px;height:23px;border-radius:8px;}
+  .activity-object { text-align:center; }
+  /* Revision 7: small supplemental objects, never replacements for Logos's eyes. */
+  .activity-object { position:fixed; left:0; top:0; width:42px; height:42px;
+    z-index:2; pointer-events:none; display:none; will-change:transform; }
+  .activity-object svg { width:100%; height:100%; overflow:visible; }
+  .activity-object[hidden] { display:none !important; }
+  .activity-object:not([hidden]) { display:block; }
 </style>
 </head>
 
@@ -220,6 +233,8 @@
   </div>
 </div>
 
+
+<div id="activityObject" class="activity-object" hidden aria-hidden="true"></div>
 <div class="status" id="status" aria-live="polite"></div>
 <button class="panel-toggle" id="panelToggle" type="button"
   aria-expanded="false" aria-controls="devPanel" onclick="togglePanel()">Controls &#9650;</button>
@@ -245,6 +260,24 @@
     <button type="button" onclick="resetVoicePreferences()">Reset Voice</button>
   </div>
   <div class="voice-status" id="voiceStatus" role="status" aria-live="polite">Tap Speak to test the voice.</div>
+  <h3>Offline Companion — Revision 7.2</h3>
+  <div class="panel-row">
+    <button type="button" onclick="runActivity('ball', true)">Test Soccer Ball</button>
+    <button type="button" onclick="runActivity('car', true)">Test Car</button>
+    <button type="button" onclick="testAutoRest()">Test Auto Rest</button>
+    <button type="button" onclick="runMoment('extremeLook',true)">Test Extreme Look</button>
+    <button type="button" onclick="runMoment('stretch',true)">Test Eye Stretch</button>
+    <button type="button" onclick="runMoment('stars',true)">Test Star Eyes</button>
+    <button type="button" onclick="runMoment('shifty',true)">Test Shifty Eyes</button>
+    <button type="button" onclick="runActivity('bubble',true)">Test Bubble</button>
+    <button type="button" onclick="runActivity('visitor',true)">Test Visitor</button>
+    <button type="button" onclick="runActivity('heart',true)">Test Heart</button>
+    <button type="button" onclick="runActivity('ufo',true)">Test UFO</button>
+    <button type="button" onclick="runActivity('rain',true)">Test Rain</button>
+    <button type="button" onclick="runActivity('flower',true)">Test Flower</button>
+    <button type="button" onclick="wakeLogos()">Wake / Resume</button>
+  </div>
+  <div class="voice-status" id="activityStatus">Activity schedule initializes after waking. Rest after 20 minutes.</div>
   <h3>Expressions and Sleep</h3>
   <div class="panel-row">
     <button onclick="sleepLogos()">Sleep</button>
@@ -277,6 +310,7 @@ const voiceSelect = document.getElementById("voiceSelect");
 const voicePitch = document.getElementById("voicePitch");
 const voiceRate = document.getElementById("voiceRate");
 function togglePanel() {
+  noteInteraction();
   panel.hidden = !panel.hidden;
   panelToggle.setAttribute("aria-expanded", String(!panel.hidden));
   panelToggle.textContent = panel.hidden ? "Controls ▲" : "Close ✕";
@@ -367,6 +401,7 @@ function speakDemo(kind) {
 }
 
 function speakLogos(message) {
+  noteInteraction();
   const text = String(message || "").trim();
   if (!text) { voiceStatus.textContent = "Type something first."; return; }
   if (!("speechSynthesis" in window)) {
@@ -522,6 +557,7 @@ async function movementController() {
 // --------------------------------
 
 async function runExpression(expression) {
+  noteInteraction();
   if (state.behavior === "sleep" || state.behavior === "waking") return;
   const id = ++state.actionId;
   state.behavior = "expression";
@@ -697,6 +733,8 @@ function chooseWakeStyle(hour = new Date().getHours()) {
 function activeAction(id) { return id === state.actionId; }
 
 async function sleepLogos() {
+  noteInteraction();
+  stopActivity();
   stopSpeaking();
   const id = ++state.actionId;
   state.behavior = "sleep";
@@ -725,9 +763,12 @@ async function sleepLogos() {
 }
 
 async function wakeLogos() {
+  noteInteraction();
+  stopActivity();
   stopSpeaking();
   const id = ++state.actionId;
   state.behavior = "waking";
+  restingAutomatically = false;
   state.wakeStyle = chooseWakeStyle();
   state.moodUntil = Date.now() + 25000;
   statusLabel.textContent = "Waking: " + state.wakeStyle;
@@ -795,11 +836,278 @@ async function wakeLogos() {
 // One tap on the face: wake from sleep, or look curious when idle.
 // Ignore taps during wake-up and other deliberate expressions.
 faceContainer.addEventListener("click", () => {
+  noteInteraction();
   if (state.behavior === "sleep") {
     wakeLogos();
   } else if (state.behavior === "idle") {
     performCuriosity();
   }
+});
+
+
+// --------------------------------
+// REVISION 7: OFFLINE AUTONOMOUS COMPANION
+// --------------------------------
+const AUTO_REST_MS = 20 * 60 * 1000;
+// Revision 7.2: schedule a real activity rather than repeatedly rolling a low chance.
+const ACTIVITY_AFTER_MS = 3 * 60 * 1000;
+const ACTIVITY_COOLDOWN_MS = 3 * 60 * 1000;
+const ACTIVITY_LATEST_MS = 15 * 60 * 1000;
+const activityDelay = () => (3 + Math.random() * 2) * 60 * 1000;
+let nextActivityAt = Date.now() + activityDelay();
+const activityObject = document.getElementById("activityObject");
+const activityStatus = document.getElementById("activityStatus");
+let lastInteraction = Date.now();
+let lastActivity = Date.now();
+let activityRunning = false;
+let activityFrame = 0;
+let activityGeneration = 0;
+let restingAutomatically = false;
+let lastMoment = Date.now();
+let momentRunning = false;
+let lastMomentKind = "";
+let lastActivityKind = "";
+
+function noteInteraction() {
+  lastInteraction = Date.now();
+  nextActivityAt = lastInteraction + activityDelay();
+  if (momentRunning) {
+    ++state.actionId;
+    momentRunning = false;
+    clearShapes();
+    eyes.forEach(e => e.classList.remove("star-eye","star-spin","tiny-eye"));
+    if (state.behavior === "moment") state.behavior = "idle";
+    setEyePosition(0,0,false);
+  }
+  if (activityRunning) {
+    stopActivity();
+    if (state.behavior === "activity") { ++state.actionId; state.behavior = "idle"; setEyePosition(0,0,false); }
+  }
+}
+function stopActivity() {
+  activityGeneration++;
+  if (activityFrame) cancelAnimationFrame(activityFrame);
+  activityFrame = 0;
+  activityRunning = false;
+  activityObject.hidden = true;
+  activityObject.replaceChildren();
+}
+function activityArt(kind) {
+  if (kind === "ball") return `<svg viewBox="0 0 50 50" xmlns="http://www.w3.org/2000/svg"><circle cx="25" cy="25" r="21" fill="#f4f8fa" stroke="#9cb6c3" stroke-width="2"/><path d="M25 13l11 8-4 13H18l-4-13z" fill="#263944"/><path d="M25 4v9M5 20l9 1M45 20l-9 1M14 44l4-10M36 44l-4-10" stroke="#263944" stroke-width="3"/></svg>`;
+  return `<svg viewBox="0 0 72 48" xmlns="http://www.w3.org/2000/svg"><path d="M5 20h8l10-12h28l12 12h5v17H5z" fill="#a9d9ee" stroke="#5a94ad" stroke-width="2"/><path d="M26 12h22l9 9H18z" fill="#29546c"/><circle cx="19" cy="37" r="7" fill="#182832" stroke="#d0e8f3" stroke-width="3"/><circle cx="55" cy="37" r="7" fill="#182832" stroke="#d0e8f3" stroke-width="3"/></svg>`;
+}
+const momentKinds = ["doubleTake","suspicious","wiggle","daydream","confused","startled","mischievous","drowsy","lookingAround","extremeLook","stretch","stars","shifty"];
+const activityKinds = ["ball","car","bubble","visitor","heart","ufo","rain","flower"];
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+function chooseDifferent(items, last) {
+  const options = items.filter(x => x !== last);
+  return options[Math.floor(Math.random() * options.length)];
+}
+async function runMoment(kind, manual = false) {
+  if (manual) noteInteraction();
+  if (state.behavior !== "idle" || state.blinking || document.hidden || activityRunning) {
+    if (manual) activityStatus.textContent = "Wait until Logos is awake and idle.";
+    return;
+  }
+  if (!manual && Date.now() - lastInteraction < 2*60000) return;
+  const id = ++state.actionId;
+  momentRunning = true;
+  lastMoment = Date.now(); lastMomentKind = kind;
+  state.behavior = "moment";
+  face.classList.remove("bounce");
+  clearShapes(); setEyePosition(0,0,false);
+  const ok = () => id === state.actionId && !document.hidden;
+  const step = async (ms) => { await pause(ms); return ok(); };
+  const shape = (cl) => eyes.forEach(e => e.classList.add(cl));
+  try {
+    switch(kind) {
+      case "doubleTake":
+        setEyePosition(-17,0,false); if(!await step(380)) return;
+        setEyePosition(19,-4,false); if(!await step(190)) return;
+        setEyePosition(16,-4,false); if(!await step(530)) return; break;
+      case "suspicious":
+        shape("side-glance"); setEyePosition(-20,2,false); if(!await step(1050)) return; break;
+      case "wiggle":
+        face.classList.add("bounce"); if(!await step(470)) return;
+        face.classList.remove("bounce"); void face.offsetWidth;
+        face.classList.add("bounce"); if(!await step(480)) return; break;
+      case "daydream":
+        setEyePosition(0,-13,false); if(!await step(1350)) return;
+        await performBlink(480,true); break;
+      case "confused":
+        leftEye.classList.add("curious"); rightEye.classList.add("sleepy"); if(!await step(1100)) return; break;
+      case "startled":
+        shape("surprised"); if(!await step(650)) return; break;
+      case "mischievous":
+        shape("side-glance"); setEyePosition(18,0,false); if(!await step(550)) return;
+        clearShapes(); shape("happy"); if(!await step(680)) return; break;
+      case "drowsy":
+        shape("sleepy"); if(!await step(900)) return;
+        clearShapes(); await performBlink(480,true); break;
+      case "lookingAround":
+        for (const [x,y] of [[-16,0],[16,0],[0,-10]]) {setEyePosition(x,y,false); if(!await step(420)) return;} break;
+      case "extremeLook":
+        setEyePosition(-35,0,false); if(!await step(700)) return;
+        if (Math.random()<.6) {setEyePosition(35,0,false); if(!await step(650)) return;} break;
+      case "stretch":
+        leftPosition.style.transform="translate(-37px,0)";
+        rightPosition.style.transform="translate(37px,0)";
+        if(!await step(730)) return;
+        leftPosition.style.transform="translate(36px,0)";
+        rightPosition.style.transform="translate(-36px,0)";
+        if(!await step(230)) return;
+        leftPosition.style.transform="translate(-8px,0)";
+        rightPosition.style.transform="translate(8px,0)";
+        if(!await step(280)) return;
+        setEyePosition(0,0,false); if(!await step(270)) return;
+        await performBlink(180,true); break;
+      case "stars":
+        shape("star-eye"); if(!await step(300)) return;
+        shape("star-spin"); if(!await step(1050)) return; break;
+      case "shifty":
+        shape("tiny-eye"); if(!await step(260)) return;
+        for(const [x,y,ms] of [[-19,0,240],[19,-3,180],[-8,-8,260],[16,5,180],[0,0,250]]) {
+          setEyePosition(x,y,false); if(!await step(ms)) return;
+        } break;
+    }
+  } finally {
+    if (id === state.actionId) {
+      clearShapes(); eyes.forEach(e=>e.classList.remove("star-eye","star-spin","tiny-eye"));
+      face.classList.remove("bounce"); setEyePosition(0,0,false);
+      momentRunning=false; state.behavior="idle";
+    }
+  }
+}
+function activityArtExtra(kind) {
+  const svg = body => `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">${body}</svg>`;
+  switch(kind) {
+    case "bubble": return svg('<circle cx="50" cy="50" r="31" fill="#62dfff" fill-opacity=".16" stroke="#a7eaff" stroke-width="4"/><circle cx="39" cy="35" r="7" fill="#e6fcff"/>');
+    case "heart": return svg('<path d="M50 85 C8 56 10 24 31 22 Q45 19 50 34 Q61 14 77 23 C103 44 75 71 50 85Z" fill="#f1a4c7"/>');
+    case "ufo": return svg('<path d="M30 46 Q31 12 50 12 Q69 12 70 46Z" fill="#a9d6e5"/><ellipse cx="50" cy="52" rx="44" ry="17" fill="#83aabf"/><ellipse cx="50" cy="57" rx="27" ry="7" fill="#62dfff"/>');
+    case "rain": return svg('<path d="M15 40 Q6 23 27 21 Q36 4 53 18 Q74 7 81 27 Q98 31 86 46 H23Z" fill="#8ca9b9"/><path d="M30 55l-7 16 M51 55l-7 16 M73 55l-7 16" stroke="#62dfff" stroke-width="5" stroke-linecap="round"/>');
+    case "flower": return svg('<path d="M50 95V43" stroke="#65c98c" stroke-width="6"/><path d="M50 72 Q20 70 24 51 Q46 50 50 72 M50 66 Q82 62 77 46 Q57 48 50 66" fill="#65c98c"/>'+[0,72,144,216,288].map(a=>`<ellipse cx="50" cy="26" rx="11" ry="20" transform="rotate(${a} 50 42)" fill="#f5b3d4"/>`).join('')+'<circle cx="50" cy="42" r="12" fill="#f6d778"/>');
+    default: return "";
+  }
+}
+function runActivity(kind, manual = false) {
+  if (manual) noteInteraction();
+  if (activityRunning || state.behavior !== "idle" || state.blinking || document.hidden) {
+    if (manual) activityStatus.textContent="Wait until Logos is awake and idle, then try again.";
+    return;
+  }
+  const now=Date.now(), hour=new Date().getHours();
+  if (!manual && (now-lastInteraction<ACTIVITY_AFTER_MS || now-lastActivity<ACTIVITY_COOLDOWN_MS || hour>=23 || hour<6)) return;
+  const generation=++activityGeneration, id=++state.actionId;
+  activityRunning=true; lastActivity=now; lastActivityKind=kind;
+  if (!manual) nextActivityAt = now + activityDelay();
+  state.behavior="activity"; face.classList.remove("bounce"); clearShapes();
+  const simple=kind==="ball"||kind==="car";
+  activityObject.innerHTML=simple?activityArt(kind):activityArtExtra(kind);
+  activityObject.hidden=kind==="visitor";
+  const size=kind==="car"?60:kind==="rain"?90:kind==="flower"?66:kind==="ufo"?70:kind==="visitor"?0:kind==="heart"?33:36;
+  activityObject.style.width=size+"px"; activityObject.style.height=size+"px";
+  activityObject.style.opacity="1";
+  activityStatus.textContent="Logos activity: "+kind;
+  const start=performance.now(), duration=kind==="rain"?6500:kind==="flower"?5600:kind==="ufo"?5200:kind==="visitor"?3200:kind==="heart"?3000:5000;
+  const direction=Math.random()<.5?1:-1;
+  const baseline=Math.max(8,innerHeight/2-125);
+  function finish() {
+    if(generation!==activityGeneration)return;
+    activityObject.hidden=true; activityObject.replaceChildren(); activityRunning=false; activityFrame=0;
+    if(id===state.actionId){clearShapes();setEyePosition(0,0,false);state.behavior="idle";}
+    activityStatus.textContent="Activity finished. Logos is observing again.";
+  }
+  function frame(t) {
+    if(generation!==activityGeneration)return;
+    if(id!==state.actionId||document.hidden){finish();return;}
+    const p=Math.min(1,(t-start)/duration);
+    let x=innerWidth/2-size/2, y=baseline;
+    if(kind==="ball"||kind==="car") {
+      let u=direction===1?p:1-p;
+      if(kind==="car" && p>.40 && p<.58) u=direction===1?.40:.60; // playful pause
+      x=-size+u*(innerWidth+2*size);
+      y=kind==="ball"?baseline-Math.abs(Math.sin(p*Math.PI*6))*35:baseline-15;
+    } else if(kind==="bubble") {x=innerWidth*(.15+.7*p)-size/2;y=baseline+24-65*p+Math.sin(p*12)*12;}
+    else if(kind==="heart") {y=baseline-55*p;activityObject.style.opacity=String(Math.max(0,1-p));}
+    else if(kind==="ufo") {x=innerWidth/2-size/2+Math.sin(p*13)*22;y=-size+Math.sin(Math.PI*p)*Math.max(55,baseline+size);}
+    else if(kind==="rain") {y=-size+Math.min(1,p*3)*(baseline-15+size); if(p>.30&&p<.83){leftEye.classList.add("annoyed-left");rightEye.classList.add("annoyed-right");} if(p>.44&&p<.86)activityObject.innerHTML=activityArtExtra("rain")+`<svg viewBox="0 0 100 100" style="position:absolute;left:0;top:55px;width:100%;height:70px"><path d="M4 42 Q50 -6 96 42" fill="#9bc6d8" stroke="#d7f4ff" stroke-width="4"/><path d="M50 42V95" stroke="#d7f4ff" stroke-width="4"/></svg>`;}
+    else if(kind==="flower") {y=innerHeight-size*(.25+Math.min(1,p*2));activityObject.style.transformOrigin="center bottom";activityObject.style.opacity=String(Math.min(1,p*6, (1-p)*8));if(p>.62){eyes.forEach(e=>e.classList.add("happy"));}}
+    else if(kind==="visitor") {x=innerWidth*(.15+.7*p);y=baseline-20-Math.sin(p*Math.PI)*35;}
+    if(kind!=="visitor") activityObject.style.transform=`translate3d(${x}px,${y}px,0)`;
+    setEyePosition(Math.max(-19,Math.min(19,(x+size/2-innerWidth/2)/13)),Math.max(-12,Math.min(9,(y-innerHeight/2)/12)),false);
+    if(p<1)activityFrame=requestAnimationFrame(frame);else finish();
+  }
+  activityFrame=requestAnimationFrame(frame);
+}
+async function autoRest() {
+  if (state.behavior !== "idle" || activityRunning || document.hidden) return;
+  stopSpeaking();
+  const id = ++state.actionId;
+  state.behavior = "sleep";
+  restingAutomatically = true;
+  state.wakeStyle = null;
+  state.moodUntil = 0;
+  face.classList.remove("bounce");
+  clearShapes();
+  setEyePosition(0, 0, false);
+  statusLabel.textContent = "Resting";
+  activityStatus.textContent = "Logos is resting. Tap his face to wake him.";
+  eyes.forEach(eye => eye.classList.add("sleepy"));
+  await wait(750);
+  if (id !== state.actionId) return;
+  faceContainer.classList.add("is-asleep");
+  await wait(350);
+  if (id === state.actionId) clearShapes();
+}
+function testAutoRest() {
+  noteInteraction();
+  if (state.behavior !== "idle") {
+    activityStatus.textContent = "Wait for Logos to become idle first.";
+    return;
+  }
+  autoRest();
+}
+// Revision 7.2: a single coordinated activity schedule; no random failed checks.
+function updateActivityStatus() {
+  if (restingAutomatically || state.behavior === "sleep") {
+    activityStatus.textContent = "Resting. Tap Logos to wake.";
+    return;
+  }
+  if (activityRunning) return;
+  const now = Date.now();
+  const elapsed = now - lastInteraction;
+  const hour = new Date().getHours();
+  if (hour >= 23 || hour < 6) {
+    activityStatus.textContent = "Quiet hours: object activities paused (11 PM–6 AM).";
+  } else if (elapsed >= ACTIVITY_LATEST_MS) {
+    activityStatus.textContent = "Winding down; rest at 20 minutes of inactivity.";
+  } else {
+    const remaining = Math.max(0, Math.ceil((nextActivityAt - now) / 1000));
+    const minutes = Math.floor(remaining / 60);
+    const seconds = String(remaining % 60).padStart(2, "0");
+    activityStatus.textContent = "Next object activity in approximately " + minutes + ":" + seconds + " (while idle).";
+  }
+}
+setInterval(() => {
+  if (document.hidden) return;
+  const now = Date.now(), elapsed = now - lastInteraction;
+  if (state.behavior === "idle" && !activityRunning && !momentRunning) {
+    if (elapsed >= AUTO_REST_MS) { autoRest(); updateActivityStatus(); return; }
+    const hour = new Date().getHours();
+    if (elapsed < ACTIVITY_LATEST_MS && hour >= 6 && hour < 23 &&
+        elapsed >= ACTIVITY_AFTER_MS && now >= nextActivityAt &&
+        now - lastActivity >= ACTIVITY_COOLDOWN_MS) {
+      runActivity(chooseDifferent(activityKinds, lastActivityKind));
+    } else if (elapsed >= 2*60000 && now-lastMoment >= 2*60000 && Math.random() < .24) {
+      runMoment(chooseDifferent(momentKinds,lastMomentKind));
+    }
+  }
+  updateActivityStatus();
+}, 15000);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {stopActivity(); if(momentRunning) noteInteraction();}
+  else if (Date.now() - lastInteraction >= AUTO_REST_MS && state.behavior === "idle") autoRest();
+  else if (!document.hidden) updateActivityStatus();
 });
 
 setEyePosition(0, 0, false);
