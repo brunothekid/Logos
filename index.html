@@ -6,6 +6,13 @@
 <meta name="viewport"
       content="width=device-width, initial-scale=1.0">
 <title>Logos</title>
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Logos">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="./icon.svg">
+<link rel="apple-touch-icon" href="./icon-180.png">
 
 <style>
   * { box-sizing: border-box; }
@@ -217,6 +224,21 @@
   .activity-object svg { width:100%; height:100%; overflow:visible; }
   .activity-object[hidden] { display:none !important; }
   .activity-object:not([hidden]) { display:block; }
+
+  /* Revision 8.7: startup-only sleeping overlay; separate from ordinary rest. */
+  .startup-wake {position:fixed;top:calc(50% - 105px);left:50%;transform:translateX(-50%);z-index:9;
+    background:#142b37;border:1.5px solid #62dfff;color:#d5f8ff;border-radius:13px;
+    padding:9px 20px;font-size:17px;font-weight:bold;touch-action:manipulation;}
+  .startup-wake[hidden], .startup-zs[hidden] {display:none !important;}
+  .startup-zs {position:fixed;left:calc(50% + 90px);top:calc(50% - 108px);z-index:5;
+    color:#62dfff;pointer-events:none;transition:opacity 850ms ease;}
+  .startup-zs.fading {opacity:0;}
+  .startup-zs span {position:absolute;font-family:Arial,sans-serif;font-weight:bold;
+    animation:logosZFloat 2.8s ease-in-out infinite alternate;}
+  .startup-zs span:nth-child(1){font-size:16px;left:0;top:49px;opacity:.5;animation-delay:0s;}
+  .startup-zs span:nth-child(2){font-size:22px;left:17px;top:24px;opacity:.75;animation-delay:.4s;}
+  .startup-zs span:nth-child(3){font-size:29px;left:39px;top:0;animation-delay:.8s;}
+  @keyframes logosZFloat {from{transform:translateY(5px);opacity:.35}to{transform:translateY(-9px);opacity:1}}
 </style>
 </head>
 
@@ -234,6 +256,8 @@
 </div>
 
 
+<button id="startupWake" class="startup-wake" type="button">Wake Up</button>
+<div id="startupZs" class="startup-zs" aria-hidden="true"><span>z</span><span>z</span><span>Z</span></div>
 <div id="activityObject" class="activity-object" hidden aria-hidden="true"></div>
 <div class="status" id="status" aria-live="polite"></div>
 <button class="panel-toggle" id="panelToggle" type="button"
@@ -260,6 +284,16 @@
     <button type="button" onclick="resetVoicePreferences()">Reset Voice</button>
   </div>
   <div class="voice-status" id="voiceStatus" role="status" aria-live="polite">Tap Speak to test the voice.</div>
+  <h3>Sound Personality — Revision 8.7</h3>
+  <div class="panel-row">
+    <button type="button" onclick="enableLogosAudio()" id="enableAudioButton">Enable Sounds</button>
+    <button type="button" onclick="toggleLogosSounds()" id="soundToggleButton">Sounds: On</button>
+    <button type="button" onclick="testLogosSound()">Test Chirp</button>
+    <button type="button" onclick="testLogosSoundTour()">Test Sound Tour</button>
+  </div>
+  <div class="panel-row"><label>Effects Volume <output id="effectsVolumeValue">95%</output>
+    <input id="effectsVolume" type="range" min="0" max="100" step="5" value="95" aria-label="Sound effects volume"></label></div>
+  <div class="voice-status" id="soundStatus" role="status">Tap Logos to activate sounds. Audio diagnostics appear here. Quiet hours mute automatic sounds.</div>
   <h3>Offline Companion — Revision 7.2</h3>
   <div class="panel-row">
     <button type="button" onclick="runActivity('ball', true)">Test Soccer Ball</button>
@@ -278,6 +312,8 @@
     <button type="button" onclick="wakeLogos()">Wake / Resume</button>
   </div>
   <div class="voice-status" id="activityStatus">Activity schedule initializes after waking. Rest after 20 minutes.</div>
+  <h3>Offline Readiness — Revision 8.3</h3>
+  <div class="voice-status" id="offlineStatus">Checking offline availability...</div>
   <h3>Expressions and Sleep</h3>
   <div class="panel-row">
     <button onclick="sleepLogos()">Sleep</button>
@@ -381,6 +417,199 @@ window.addEventListener("pageshow", (event) => {
   if (event.persisted) resetVoicePreferences();
 });
 
+// Revision 8.2: locally synthesized sound library, independent of internet.
+// iOS requires an explicit user gesture to unlock Web Audio; silent fallback is intentional.
+const soundStatus = document.getElementById("soundStatus");
+const soundToggleButton = document.getElementById("soundToggleButton");
+const effectsVolume = document.getElementById("effectsVolume");
+const effectsVolumeValue = document.getElementById("effectsVolumeValue");
+let logosAudio = null;
+let soundsEnabled = true;
+let audioReady = false;
+let activeSoundNodes = [];
+let soundTourRunning = false;
+const SOUND_GAIN_LIMIT = 0.23; // conservative limiter relative to device output
+let effectsLevel = .95;
+effectsVolume.addEventListener("input", () => {
+  effectsLevel = Number(effectsVolume.value) / 100;
+  effectsVolumeValue.textContent = effectsVolume.value + "%";
+  if (effectsLevel === 0) stopLogosEffects();
+});
+// Revision 8.3: establish 95% on every fresh launch.
+effectsVolume.value = "95";
+effectsVolumeValue.textContent = "95%";
+function soundMessage(message) { soundStatus.textContent = message; }
+// Revision 8.7: prepare the context before interaction, then resume it in the
+// earliest genuine gesture. A startup chirp is a personality cue, not an
+// autoplay bypass; if iOS blocks it, the first touch can play it instead.
+let audioAttempt = 0;
+let startupChirpPlayed = false;
+let wakeSequenceComplete = false;
+let startupWaiting = true;
+let audioContextPrepared = false;
+function updateAudioDiagnostic(message) {
+  const stateText = logosAudio ? logosAudio.state : "not created";
+  soundMessage(message + " | AudioContext: " + stateText +
+    " | Effects: " + (soundsEnabled ? "On" : "Off") +
+    " | Ready: " + (audioReady ? "Yes" : "No"));
+}
+function prepareLogosAudio() {
+  try {
+    const AudioClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioClass) { updateAudioDiagnostic("Web Audio unavailable."); return false; }
+    if (!logosAudio || logosAudio.state === "closed") logosAudio = new AudioClass();
+    audioContextPrepared = true;
+    return true;
+  } catch (error) {
+    updateAudioDiagnostic("Audio setup failed: " + error.message);
+    return false;
+  }
+}
+function playStartupChirpIfReady() {
+  if (startupChirpPlayed || !wakeSequenceComplete || !soundsEnabled ||
+      !logosAudio || logosAudio.state !== "running") return;
+  startupChirpPlayed = true;
+  playLogosEffect("startup");
+}
+function requestLogosAudio(fromGesture = false) {
+  const attempt = ++audioAttempt;
+  if (!prepareLogosAudio()) return;
+  try {
+    // On iOS, resume() must be invoked synchronously in the user gesture.
+    // The silent source is a compatibility aid, not a way around autoplay rules.
+    if (fromGesture) {
+      const source = logosAudio.createBufferSource();
+      source.buffer = logosAudio.createBuffer(1, 1, logosAudio.sampleRate);
+      source.connect(logosAudio.destination);
+      source.start(0);
+      source.onended = () => { try { source.disconnect(); } catch (_) {} };
+    }
+    const result = logosAudio.state === "running" ? Promise.resolve() : logosAudio.resume();
+    const check = () => {
+      if (attempt !== audioAttempt) return;
+      audioReady = logosAudio.state === "running";
+      updateAudioDiagnostic(audioReady ? "Sounds ready." :
+        "Audio suspended; tap Logos again or use Enable Sounds.");
+      if (audioReady) playStartupChirpIfReady();
+    };
+    check();
+    Promise.resolve(result).then(check).catch(() => {
+      if (attempt !== audioAttempt) return;
+      audioReady = false;
+      updateAudioDiagnostic("Audio blocked; Enable Sounds remains available.");
+    });
+  } catch (error) {
+    audioReady = false;
+    updateAudioDiagnostic("Audio error: " + error.message);
+  }
+}
+function enableLogosAudio() { requestLogosAudio(true); }
+// Prepare without relying on it to play: iOS may start suspended.
+prepareLogosAudio();
+// Use one early touch listener, avoiding duplicate resume calls on the same tap.
+// Mouse/keyboard clicks remain supported on Windows.
+let lastTouchUnlock = 0;
+faceContainer.addEventListener("touchstart", () => {
+  lastTouchUnlock = Date.now();
+  requestLogosAudio(true);
+}, {passive:true});
+faceContainer.addEventListener("pointerdown", event => {
+  if (event.pointerType !== "touch" && Date.now() - lastTouchUnlock > 700)
+    requestLogosAudio(true);
+}, {passive:true});
+faceContainer.addEventListener("click", () => {
+  if (Date.now() - lastTouchUnlock > 700) requestLogosAudio(true);
+});
+// No startup resume request: the Wake Up button supplies the explicit gesture.
+function toggleLogosSounds() {
+  soundsEnabled = !soundsEnabled;
+  soundToggleButton.textContent = soundsEnabled ? "Sounds: On" : "Sounds: Off";
+  if (!soundsEnabled) stopLogosEffects();
+  soundMessage(soundsEnabled ? (audioReady ? "Sound effects enabled." : "Tap Logos or Enable Sounds first.") : "Sound effects muted.");
+}
+function stopLogosEffects() {
+  if (!logosAudio) return;
+  const now = logosAudio.currentTime;
+  for (const item of activeSoundNodes) {
+    try {
+      item.gain.gain.cancelScheduledValues(now);
+      item.gain.gain.setValueAtTime(Math.max(.0001,item.gain.gain.value),now);
+      item.gain.gain.exponentialRampToValueAtTime(.0001,now+.025);
+    } catch (_) {}
+  }
+  activeSoundNodes = [];
+}
+function playLogosEffect(kind, automatic = false) {
+  if (!soundsEnabled || !audioReady || !logosAudio || logosAudio.state !== "running" ||
+      document.hidden || face.classList.contains("is-speaking") || effectsLevel === 0) return;
+  const hour = new Date().getHours();
+  if (automatic && (hour >= 23 || hour < 6)) return;
+  stopLogosEffects();
+  const ctx = logosAudio, t = ctx.currentTime + .008;
+  const level = SOUND_GAIN_LIMIT * effectsLevel;
+  const tone = (start, length, from, to, type="sine", amp=.5) => {
+    const osc=ctx.createOscillator(), gain=ctx.createGain();
+    osc.type=type;
+    osc.frequency.setValueAtTime(Math.max(40,from),t+start);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(40,to),t+start+length);
+    const peak=Math.max(.0002,level*amp);
+    gain.gain.setValueAtTime(.0001,t+start);
+    gain.gain.exponentialRampToValueAtTime(peak,t+start+Math.min(.045,length*.22));
+    gain.gain.exponentialRampToValueAtTime(.0001,t+start+length);
+    osc.connect(gain).connect(ctx.destination);
+    activeSoundNodes.push({gain});
+    osc.onended=()=>{try{osc.disconnect();gain.disconnect()}catch(_){}};
+    osc.start(t+start);osc.stop(t+start+length+.015);
+  };
+  const noise = (start, length, amp=.2, highpass=300) => {
+    const sampleCount=Math.ceil(ctx.sampleRate*length);
+    const buffer=ctx.createBuffer(1,sampleCount,ctx.sampleRate);
+    const data=buffer.getChannelData(0);
+    for(let i=0;i<sampleCount;i++) data[i]=(Math.random()*2-1);
+    const source=ctx.createBufferSource(), filter=ctx.createBiquadFilter(), gain=ctx.createGain();
+    source.buffer=buffer;filter.type="highpass";filter.frequency.value=highpass;
+    gain.gain.setValueAtTime(.0001,t+start);
+    gain.gain.linearRampToValueAtTime(level*amp,t+start+Math.min(.15,length*.18));
+    gain.gain.setValueAtTime(level*amp,t+start+length*.75);
+    gain.gain.linearRampToValueAtTime(.0001,t+start+length);
+    source.connect(filter).connect(gain).connect(ctx.destination);
+    activeSoundNodes.push({gain});
+    source.onended=()=>{try{source.disconnect();filter.disconnect();gain.disconnect()}catch(_){}};
+    source.start(t+start);source.stop(t+start+length+.015);
+  };
+  switch(kind) {
+    case "startup": tone(0,.13,480,730,"sine",.55);tone(.15,.19,640,920,"triangle",.55);tone(.38,.16,790,550,"sine",.46);break;
+    case "boing": tone(0,.26,330,115,"sine",.95);tone(.025,.20,480,150,"triangle",.38);break;
+    case "stretch": tone(0,.54,155,520,"sawtooth",.30);tone(.57,.19,510,115,"sine",.95);break;
+    case "sparkle": for(let i=0;i<6;i++)tone(i*.105,.24,600+i*105,950+i*130,"sine",.48);break;
+    case "ufo": for(let i=0;i<6;i++)tone(i*.18,.26,i%2?650:360,i%2?350:720,"sine",.55);break;
+    case "bubble": tone(0,.16,790,175,"sine",.85);tone(.10,.14,1050,480,"sine",.43);break;
+    case "hmm": tone(0,.25,260,390,"triangle",.68);tone(.26,.26,390,285,"triangle",.65);break;
+    case "shifty": for(let i=0;i<3;i++)tone(i*.24,.15,570+i*55,260+i*30,"triangle",.42);break;
+    case "car": noise(0,1.25,.13,90);tone(0,.70,105,170,"sawtooth",.32);tone(.72,.54,165,92,"sawtooth",.30);break;
+    case "heart": tone(0,.20,470,600,"sine",.65);tone(.27,.33,610,790,"sine",.62);break;
+    case "flower": for(let i=0;i<5;i++)tone(i*.15,.36,360*Math.pow(1.19,i),500*Math.pow(1.19,i),"sine",.48);break;
+    case "rain": noise(0,2.1,.24,700);for(let i=0;i<5;i++)tone(i*.36,.11,830,400,"sine",.20);break;
+    case "rest": tone(0,.38,410,300,"triangle",.48);tone(.42,.65,300,135,"sine",.46);break;
+    case "wake": tone(0,.16,220,460,"sine",.7);tone(.17,.25,500,285,"triangle",.75);break;
+  }
+}
+function testLogosSound() { playLogosEffect("hmm"); if (!audioReady) soundMessage("Tap Logos or Enable Sounds first."); }
+async function testLogosSoundTour() {
+  if (!audioReady) {soundMessage("Tap Logos or Enable Sounds first.");return;}
+  if (soundTourRunning) return;
+  soundTourRunning = true;
+  const kinds=["boing","stretch","sparkle","ufo","bubble","hmm","shifty","car","heart","flower","rain","rest","wake"];
+  try {
+    for (const kind of kinds) {
+      if (!soundsEnabled || document.hidden) break;
+      soundMessage("Sound test: " + kind);
+      playLogosEffect(kind);
+      await new Promise(resolve=>setTimeout(resolve,kind==="rain"?2600:kind==="car"?1600:1100));
+    }
+  } finally {soundTourRunning=false;soundMessage("Sound tour complete.");}
+}
+
 let speechToken = 0;
 let speechTimeout = null;
 
@@ -413,6 +642,7 @@ function speakLogos(message) {
     return;
   }
   stopSpeaking();
+  stopLogosEffects();
   const token = speechToken;
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = "en-US";
@@ -447,7 +677,7 @@ function speakLogos(message) {
 
 
 const state = {
-  behavior: "idle",
+  behavior: "sleep",
   blinking: false,
   actionId: 0,
   wakeStyle: null,
@@ -741,6 +971,7 @@ async function sleepLogos() {
   state.wakeStyle = null;
   state.moodUntil = 0;
   statusLabel.textContent = "Sleeping";
+  playLogosEffect("rest");
   face.classList.remove("bounce");
   clearShapes();
   setEyePosition(0, 0, false);
@@ -823,6 +1054,8 @@ async function wakeLogos() {
   clearShapes();
   setEyePosition(0, 0, false);
   faceContainer.classList.remove("is-waking");
+  wakeSequenceComplete = true;
+  playStartupChirpIfReady();
   state.behavior = "idle";
   if (style === "energetic") triggerBounce();
   // The post-wake mood affects idle timing for the remaining 25s.
@@ -832,6 +1065,22 @@ async function wakeLogos() {
     }
   }, 25000);
 }
+
+// One dedicated startup gesture: unlock sound synchronously, then begin waking.
+const startupWakeButton = document.getElementById("startupWake");
+const startupZs = document.getElementById("startupZs");
+function beginStartupWake() {
+  if (!startupWaiting) return;
+  startupWaiting = false; // lock against double taps immediately
+  startupWakeButton.hidden = true;
+  startupWakeButton.disabled = true;
+  // Call resume synchronously in the button's actual click event.
+  requestLogosAudio(true);
+  startupZs.classList.add("fading");
+  setTimeout(() => { startupZs.hidden = true; }, 900);
+  wakeLogos();
+}
+startupWakeButton.addEventListener("click", beginStartupWake);
 
 // One tap on the face: wake from sleep, or look curious when idle.
 // Ignore taps during wake-up and other deliberate expressions.
@@ -869,6 +1118,7 @@ let lastMomentKind = "";
 let lastActivityKind = "";
 
 function noteInteraction() {
+  stopLogosEffects();
   lastInteraction = Date.now();
   nextActivityAt = lastInteraction + activityDelay();
   if (momentRunning) {
@@ -885,6 +1135,7 @@ function noteInteraction() {
   }
 }
 function stopActivity() {
+  stopLogosEffects();
   activityGeneration++;
   if (activityFrame) cancelAnimationFrame(activityFrame);
   activityFrame = 0;
@@ -947,9 +1198,11 @@ async function runMoment(kind, manual = false) {
       case "lookingAround":
         for (const [x,y] of [[-16,0],[16,0],[0,-10]]) {setEyePosition(x,y,false); if(!await step(420)) return;} break;
       case "extremeLook":
+        playLogosEffect("hmm", !manual);
         setEyePosition(-35,0,false); if(!await step(700)) return;
         if (Math.random()<.6) {setEyePosition(35,0,false); if(!await step(650)) return;} break;
       case "stretch":
+        playLogosEffect("stretch", !manual);
         leftPosition.style.transform="translate(-37px,0)";
         rightPosition.style.transform="translate(37px,0)";
         if(!await step(730)) return;
@@ -962,9 +1215,11 @@ async function runMoment(kind, manual = false) {
         setEyePosition(0,0,false); if(!await step(270)) return;
         await performBlink(180,true); break;
       case "stars":
+        playLogosEffect("sparkle", !manual);
         shape("star-eye"); if(!await step(300)) return;
         shape("star-spin"); if(!await step(1050)) return; break;
       case "shifty":
+        playLogosEffect("shifty", !manual);
         shape("tiny-eye"); if(!await step(260)) return;
         for(const [x,y,ms] of [[-19,0,240],[19,-3,180],[-8,-8,260],[16,5,180],[0,0,250]]) {
           setEyePosition(x,y,false); if(!await step(ms)) return;
@@ -999,6 +1254,10 @@ function runActivity(kind, manual = false) {
   if (!manual && (now-lastInteraction<ACTIVITY_AFTER_MS || now-lastActivity<ACTIVITY_COOLDOWN_MS || hour>=23 || hour<6)) return;
   const generation=++activityGeneration, id=++state.actionId;
   activityRunning=true; lastActivity=now; lastActivityKind=kind;
+  if (kind === "ufo") playLogosEffect("ufo", !manual);
+  if (kind === "visitor") playLogosEffect("hmm", !manual);
+  if (kind === "car") playLogosEffect("car", !manual);
+  if (kind === "heart") playLogosEffect("heart", !manual);
   if (!manual) nextActivityAt = now + activityDelay();
   state.behavior="activity"; face.classList.remove("bounce"); clearShapes();
   const simple=kind==="ball"||kind==="car";
@@ -1011,6 +1270,9 @@ function runActivity(kind, manual = false) {
   const start=performance.now(), duration=kind==="rain"?6500:kind==="flower"?5600:kind==="ufo"?5200:kind==="visitor"?3200:kind==="heart"?3000:5000;
   const direction=Math.random()<.5?1:-1;
   const baseline=Math.max(8,innerHeight/2-125);
+  let lastBallBounce = -1;
+  let bubblePopped = false;
+  let rainStarted = false, flowerBloomed = false;
   function finish() {
     if(generation!==activityGeneration)return;
     activityObject.hidden=true; activityObject.replaceChildren(); activityRunning=false; activityFrame=0;
@@ -1021,6 +1283,13 @@ function runActivity(kind, manual = false) {
     if(generation!==activityGeneration)return;
     if(id!==state.actionId||document.hidden){finish();return;}
     const p=Math.min(1,(t-start)/duration);
+    if (kind === "ball") {
+      const bounce = Math.floor(p * 6);
+      if (bounce !== lastBallBounce && bounce < 6) { lastBallBounce = bounce; playLogosEffect("boing", !manual); }
+    }
+    if (kind === "rain" && p > .30 && !rainStarted) { rainStarted = true; playLogosEffect("rain", !manual); }
+    if (kind === "flower" && p > .62 && !flowerBloomed) { flowerBloomed = true; playLogosEffect("flower", !manual); }
+    if (kind === "bubble" && p > .90 && !bubblePopped) { bubblePopped = true; playLogosEffect("bubble", !manual); }
     let x=innerWidth/2-size/2, y=baseline;
     if(kind==="ball"||kind==="car") {
       let u=direction===1?p:1-p;
@@ -1051,6 +1320,7 @@ async function autoRest() {
   clearShapes();
   setEyePosition(0, 0, false);
   statusLabel.textContent = "Resting";
+  playLogosEffect("rest", true);
   activityStatus.textContent = "Logos is resting. Tap his face to wake him.";
   eyes.forEach(eye => eye.classList.add("sleepy"));
   await wait(750);
@@ -1105,6 +1375,7 @@ setInterval(() => {
   updateActivityStatus();
 }, 15000);
 document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stopLogosEffects();
   if (document.hidden) {stopActivity(); if(momentRunning) noteInteraction();}
   else if (Date.now() - lastInteraction >= AUTO_REST_MS && state.behavior === "idle") autoRest();
   else if (!document.hidden) updateActivityStatus();
@@ -1114,7 +1385,56 @@ setEyePosition(0, 0, false);
 blinkController();
 movementController();
 curiosityController();
-wakeLogos();
+// Wait for the explicit startup gesture. Existing automatic-rest wake behavior is unchanged.
+// Revision 8.4: verify actual cached assets, not merely online status.
+const offlineStatus = document.getElementById('offlineStatus');
+const OFFLINE_ASSETS = ['./', './index.html', './manifest.webmanifest',
+  './icon.svg', './icon-180.png', './icon-192.png', './icon-512.png'];
+const OFFLINE_CACHE = 'logos-live-8-7-v1';
+function showOfflineStatus(message) { if (offlineStatus) offlineStatus.textContent = message; }
+async function verifyOfflineReadiness() {
+  if (!('serviceWorker' in navigator) || !('caches' in window)) {
+    showOfflineStatus('Offline storage is not supported in this browser.'); return false;
+  }
+  try {
+    const registration = await navigator.serviceWorker.getRegistration('./');
+    if (!registration || !registration.active) {
+      showOfflineStatus('Preparing offline installation. Keep Logos open while online.'); return false;
+    }
+    const cache = await caches.open(OFFLINE_CACHE);
+    const results = await Promise.all(OFFLINE_ASSETS.map(path =>
+      cache.match(new URL(path, location.href)).then(Boolean)));
+    const missing = OFFLINE_ASSETS.filter((_, i) => !results[i]);
+    if (missing.length) {
+      showOfflineStatus('Offline cache incomplete (' + missing.length +
+        ' files missing). Reopen while online.'); return false;
+    }
+    if (!navigator.serviceWorker.controller) {
+      showOfflineStatus('All 7 files cached. Close and reopen Logos to activate offline launch.');
+      return false;
+    }
+    showOfflineStatus(navigator.onLine
+      ? 'Offline ready: all 7 files cached and service worker active.'
+      : 'Offline ready: all 7 files cached; running without internet.');
+    return true;
+  } catch (error) {
+    showOfflineStatus('Offline verification unavailable: ' + error.message);
+    return false;
+  }
+}
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  window.addEventListener('load', async () => {
+    showOfflineStatus('Installing offline files. Please keep Logos open while online...');
+    try {
+      await navigator.serviceWorker.register('./sw.js', {scope:'./'});
+      await navigator.serviceWorker.ready;
+      await verifyOfflineReadiness();
+    } catch (error) { showOfflineStatus('Offline installation failed: ' + error.message); }
+  });
+  navigator.serviceWorker.addEventListener('controllerchange', verifyOfflineReadiness);
+} else { showOfflineStatus('Offline installation requires the HTTPS GitHub preview.'); }
+window.addEventListener('online', verifyOfflineReadiness);
+window.addEventListener('offline', verifyOfflineReadiness);
 </script>
 </body>
 </html>
